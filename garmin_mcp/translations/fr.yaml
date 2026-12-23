@@ -1,0 +1,9 @@
+configuration:
+  email:
+    name: E-mail Garmin Connect
+    description: Adresse de ton compte Garmin.
+  password:
+    name: Mot de passe Garmin Connect
+    description: Utilisé seulement pour ouvrir la session. Le mot de passe n'est jamais écrit dans les logs.
+network:
+  8765/tcp: Port du serveur MCP
