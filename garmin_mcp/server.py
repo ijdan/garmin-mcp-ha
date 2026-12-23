@@ -1,7 +1,6 @@
-"""Serveur MCP (lecture seule) pour Garmin Connect, sous forme d'add-on Home Assistant."""
+"""Serveur MCP pour Garmin Connect, sous forme d'add-on Home Assistant."""
 
 import hashlib
-import html
 import json
 import logging
 import os
@@ -12,7 +11,7 @@ import time
 import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 import anyio
 import uvicorn
@@ -25,10 +24,14 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from pydantic import Field
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Route
+
+import plan
+from tableau import resumer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("garmin_mcp")
@@ -143,7 +146,7 @@ class Session:
         key = (method, args, tuple(sorted(kw.items())))
         with self.lock:
             if self.state != "ok":
-                raise ToolError(f"{self.message} Ouvre la page Garmin MCP dans Home Assistant.")
+                raise ToolError(f"{self.message} Ouvre l'écran Garmin dans Home Assistant.")
             hit = self.cache.get(key)
             if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
                 return hit[1]
@@ -153,7 +156,7 @@ class Session:
                 raise ToolError("Garmin limite les requêtes. Réessaie plus tard.") from None
             except GarminConnectAuthenticationError:
                 raise ToolError(
-                    "Garmin a refusé la session. Ouvre la page Garmin MCP dans "
+                    "Garmin a refusé la session. Ouvre l'écran Garmin dans "
                     "Home Assistant et appuie sur Reconnecter."
                 ) from None
             except ValueError as e:
@@ -166,8 +169,23 @@ class Session:
             self.cache[key] = (time.monotonic(), result)
             return result
 
+    def write(self, method: str, *args: Any) -> Any:
+        """Écriture : jamais de cache ni de nouvel essai automatique."""
+        with self.lock:
+            if self.state != "ok":
+                raise ToolError(f"{self.message} Ouvre l'écran Garmin dans Home Assistant.")
+            self.cache.clear()
+            try:
+                return getattr(self.api, method)(*args)
+            except GarminConnectTooManyRequestsError:
+                raise ToolError("Garmin limite les requêtes. Réessaie plus tard.") from None
+            except Exception as e:
+                log.warning("%s : %s", method, type(e).__name__)
+                raise ToolError(f"Garmin n'a pas confirmé l'opération ({method}).") from None
+
 
 session: Session
+carnet = plan.Carnet(DATA)
 
 
 # ---------- Mise en forme ----------
@@ -233,7 +251,8 @@ def text(value: Any, limit: int | None = None) -> str:
 mcp = MCPServer(
     "garmin",
     instructions=(
-        "Données Garmin Connect du propriétaire, en lecture seule. Dates au format AAAA-MM-JJ, "
+        "Données Garmin Connect du propriétaire. Seuls creer_seance et supprimer_seance modifient "
+        "le calendrier, avec l'accord de l'utilisateur et un objectif actif. Dates au format AAAA-MM-JJ, "
         "aujourd'hui par défaut. Distances en mètres, durées en secondes, vitesses en m/s, "
         "poids en grammes, sauf mention contraire. Préférer les outils de période à plusieurs "
         "appels journaliers."
@@ -415,24 +434,113 @@ async def entrainements_planifies(debut: str | None = None, fin: str | None = No
     return text(await get("get_scheduled_workouts_by_period", *period(start, end)))
 
 
+# ---------- Objectif et séances ----------
+
+ecriture = threading.Lock()  # une création à la fois : évite les doublons
+
+
+@tool
+async def objectif() -> str:
+    """Objectif de course fixé dans l'écran Garmin de Home Assistant, et séances à venir créées par Claude.
+
+    jours et jour_longue : 0 = lundi, 6 = dimanche. notes : texte libre de l'utilisateur.
+    """
+    auj, o = date.today(), carnet.objectif()
+    return text({
+        "etat": plan.etat_objectif(o, auj), "objectif": o,
+        "jours_restants": (date.fromisoformat(o["echeance"]) - auj).days if o else None,
+        "seances_creees": carnet.seances(auj),
+    })
+
+
+def _creer(jour: str, nom: str, but: str, etapes: list) -> dict[str, Any]:
+    with ecriture:
+        quand = date.fromisoformat(day(jour))
+        carnet.verifier(quand, date.today())
+        contenu = plan.construire(nom.strip(), but.strip(), etapes)
+        cree = session.write("upload_workout", contenu)
+        wid = cree.get("workoutId") if isinstance(cree, dict) else None
+        if not wid:
+            raise ToolError("Garmin n'a pas confirmé la séance. Vérifie dans Garmin Connect avant de réessayer.")
+        try:
+            prevu = session.write("schedule_workout", wid, quand.isoformat())
+        except ToolError:
+            try:
+                session.write("delete_workout", wid)
+            except ToolError:
+                raise ToolError(f"Séance {wid} créée mais non planifiée. Supprime-la dans Garmin Connect, rubrique Entraînements.") from None
+            raise ToolError("Garmin a refusé la date. Rien n'a été gardé.") from None
+        fiche = {"seance_id": wid, "calendrier_id": prevu.get("workoutScheduleId") if isinstance(prevu, dict) else None,
+                 "jour": quand.isoformat(), "nom": contenu["workoutName"], "minutes": round(contenu["estimatedDurationInSecs"] / 60)}
+        carnet.ajouter(fiche)
+        log.info("Séance créée pour le %s", fiche["jour"])
+        return fiche
+
+
+def _supprimer(seance_id: int) -> str:
+    with ecriture:
+        fiche = next((s for s in carnet.seances() if s["seance_id"] == seance_id), None)
+        if not fiche:
+            raise ToolError("Cette séance n'a pas été créée par ce serveur : elle ne peut pas être supprimée d'ici.")
+        if fiche["jour"] < date.today().isoformat():
+            raise ToolError("Cette séance est passée : elle reste dans l'historique.")
+        if fiche["calendrier_id"]:
+            try:
+                session.write("unschedule_workout", fiche["calendrier_id"])
+            except ToolError:  # déjà retirée du calendrier : supprimer quand même la séance
+                log.info("Séance absente du calendrier")
+        session.write("delete_workout", seance_id)
+        carnet.retirer(seance_id)
+        return f"Séance du {fiche['jour']} supprimée."
+
+
+async def ecrire(fn: Callable, *args: Any) -> Any:
+    try:
+        return await anyio.to_thread.run_sync(fn, *args)
+    except plan.Refus as e:
+        raise ToolError(str(e)) from None
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True),
+          structured_output=False)
+async def creer_seance(
+    jour: str,
+    nom: Annotated[str, Field(min_length=3, max_length=60)],
+    but: Annotated[str, Field(min_length=3, max_length=400)],
+    etapes: Annotated[list[plan.Etape | plan.Repetition], Field(min_length=1, max_length=12)],
+) -> str:
+    """Crée une séance de course et l'ajoute au calendrier Garmin. Demande l'accord de l'utilisateur avant.
+
+    Refusé sans objectif actif, hors des jours choisis, au-delà de 14 jours ou du nombre de séances prévu.
+    but : une phrase affichée dans la description. En cas d'erreur, relire objectif et
+    entrainements_planifies avant tout nouvel essai, pour ne pas créer de doublon.
+    """
+    return text(await ecrire(_creer, jour, nom, but, etapes))
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True),
+          structured_output=False)
+async def supprimer_seance(seance_id: int) -> str:
+    """Supprime une séance à venir créée par creer_seance. Les autres séances ne peuvent pas être touchées."""
+    return await ecrire(_supprimer, seance_id)
+
+
 # ---------- Page Home Assistant (Ingress) ----------
 
-PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>Garmin MCP</title>
-<style>:root{{color-scheme:light dark}}body{{font:16px/1.5 system-ui,sans-serif;max-width:36rem;
-margin:0 auto;padding:24px 16px}}input,button{{font:inherit;padding:10px 14px;box-sizing:border-box}}
-input{{width:100%;margin:6px 0 12px}}code{{word-break:break-all}}section{{margin-top:32px}}</style>
-<h1>Garmin MCP</h1><p role="status"><strong>{message}</strong></p>{body}
-<section><h2>Adresse MCP</h2><p>Sur ton réseau local :</p>
-<p><code>http://ADRESSE_DE_TON_HA:{port}{path}</code></p>
-<p>Depuis Claude, remplace le début par ton adresse HTTPS publique et garde le chemin :</p>
-<p><code>{path}</code></p>
-<p>Ce chemin donne accès à tes données de santé. Garde-le comme un mot de passe.</p></section></html>"""
+PAGE = (Path(__file__).parent / "page.html").read_text()
 
-CODE_FORM = """<form method="post" action="code"><label>Code reçu de Garmin
-<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{4,10}" required></label>
-<button>Valider</button></form>"""
-RETRY_FORM = '<form method="post" action="reconnecter"><button>Reconnecter</button></form>'
+
+async def donnees() -> dict[str, Any]:
+    auj = date.today()
+    j = lambda n: (auj - timedelta(days=n)).isoformat()
+    t = auj.isoformat()
+    d = await bundle(
+        activites=("get_activities_by_date", j(62), t, None), vfc=("get_hrv_data_range", j(27), t),
+        fc_repos=("get_rhr_daily", j(34), t), sommeil=("get_sleep_daily", j(6), t),
+        vo2max=("get_max_metrics_range", j(89), t), statut=("get_training_status", t),
+        records=("get_personal_record",), predictions=("get_race_predictions",),
+        calendrier=("get_scheduled_workouts_by_period", t, (auj + timedelta(days=13)).isoformat()))
+    return resumer(d, carnet.objectif(), auj)
 
 
 def ingress_app(path: str) -> Starlette:
@@ -444,12 +552,52 @@ def ingress_app(path: str) -> Starlette:
     async def home(request: Request):
         if r := denied(request):
             return r
-        waiting = session.state == "connexion"
-        body = {"code": CODE_FORM + RETRY_FORM, "connexion": ""}.get(session.state, RETRY_FORM)
-        return HTMLResponse(PAGE.format(
-            refresh='<meta http-equiv="refresh" content="3">' if waiting else "",
-            message=html.escape(session.message), body=body, port=MCP_PORT, path=html.escape(path),
-        ), headers={"Cache-Control": "no-store"})
+        o, auj = carnet.objectif(), date.today()
+        init = {"jour": auj.isoformat(), "objectif": o, "etat": plan.etat_objectif(o, auj), "connexion": session.state,
+                "message": session.message, "chemin": path, "seances": [x["seance_id"] for x in carnet.seances(auj)],
+                "distances": [[k, v[0]] for k, v in plan.DISTANCES.items()]}
+        brut = json.dumps(init, ensure_ascii=False).replace("<", "\\u003c")
+        return HTMLResponse(PAGE.replace("__INIT__", brut), headers={"Cache-Control": "no-store"})
+
+    async def lire_donnees(request: Request):
+        if r := denied(request):
+            return r
+        try:
+            return JSONResponse(await donnees(), headers={"Cache-Control": "no-store"})
+        except ToolError as e:
+            return JSONResponse({"erreur": str(e)})
+        except Exception as e:
+            log.warning("Écran Garmin : %s", type(e).__name__)
+            return JSONResponse({"erreur": "Garmin a renvoyé des données inattendues. Réessaie plus tard."})
+
+    async def fixer(request: Request):
+        if r := denied(request):
+            return r
+        form = await request.form()
+        try:
+            neuf = plan.valider_objectif(
+                {k: form.get(k) for k in ("distance", "temps", "semaines", "date", "seances", "longue", "notes")},
+                [str(x) for x in form.getlist("jours")], date.today())
+            ancien = carnet.objectif()
+            if plan.etat_objectif(ancien, date.today()) in ("actif", "en pause") and ancien["distance"] == neuf["distance"]:
+                neuf["debut"] = ancien["debut"]  # une retouche ne remet pas l'avancement à zéro
+            carnet.enregistrer(neuf)
+        except plan.Refus as e:
+            return JSONResponse({"erreur": str(e)}, status_code=400)
+        return JSONResponse({"ok": True})
+
+    async def pause(request: Request):
+        if r := denied(request):
+            return r
+        if o := carnet.objectif():
+            carnet.enregistrer({**o, "actif": not o.get("actif")})
+        return JSONResponse({"ok": True})
+
+    async def effacer(request: Request):
+        if r := denied(request):
+            return r
+        carnet.enregistrer(None)
+        return JSONResponse({"ok": True})
 
     async def code(request: Request):
         if r := denied(request):
@@ -469,6 +617,10 @@ def ingress_app(path: str) -> Starlette:
         Route("/", home),
         Route("/code", code, methods=["POST"]),
         Route("/reconnecter", reconnect, methods=["POST"]),
+        Route("/donnees", lire_donnees),
+        Route("/objectif", fixer, methods=["POST"]),
+        Route("/pause", pause, methods=["POST"]),
+        Route("/supprimer", effacer, methods=["POST"]),
     ])
 
 

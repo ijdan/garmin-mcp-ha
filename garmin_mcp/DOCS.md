@@ -1,6 +1,7 @@
 # Garmin MCP
 
-Add-on Home Assistant qui expose tes données Garmin Connect à Claude, en lecture seule.
+Application Home Assistant qui relie Garmin Connect à Claude : lecture de tes données, objectif de course et
+création de tes séances.
 
 ## Installation
 
@@ -20,13 +21,26 @@ Sans Nabu Casa, il faut une adresse HTTPS publique qui mène au port 8765, par e
 Cloudflare, suivie du chemin affiché sur la page de l'application. N'ouvre pas ce port directement
 sur ta box : le trafic ne serait pas chiffré.
 
+## Écran Garmin et objectif
+
+Active **Afficher dans la barre latérale** sur la page de l'application : l'écran **Garmin** apparaît dans le menu.
+Tu y fixes une distance, un temps visé, une durée ou une date de course, ton nombre de séances et tes jours
+disponibles. L'écran montre aussi ta récupération, tes séances à venir, ton volume, ta VO2max et ta VFC.
+
+Claude peut alors créer des séances de course dans ton calendrier Garmin, dans ces limites :
+
+- objectif actif, ni en pause ni dépassé ;
+- 14 jours à l'avance au plus, aux jours cochés, une séance par jour ;
+- pas plus de séances par semaine que prévu.
+
 ## Sécurité
 
 - L'adresse du relais et le chemin secret sont les seules protections du serveur MCP. Ne les partage pas.
 - Pour le changer, désinstalle l'add-on avec ses données, puis réinstalle-le.
 - Le mot de passe et la session Garmin restent dans les données de l'add-on. Ils sont donc
   aussi dans les sauvegardes Home Assistant : chiffre-les.
-- Aucun outil ne modifie ton compte Garmin.
+- Deux outils seulement écrivent dans ton compte Garmin : `creer_seance` et `supprimer_seance`. Ils sont
+  refusés sans objectif actif. La suppression ne concerne que les séances créées par ce serveur.
 
 ## Limites
 
