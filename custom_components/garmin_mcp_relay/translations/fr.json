@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "confirm": {
+        "title": "Relais Garmin MCP",
+        "description": "Adresse à ajouter dans Claude comme connecteur personnalisé :\n\n`{url}`\n\nElle donne accès à tes données de santé. Garde-la comme un mot de passe. Elle fonctionne dès que tu valides."
+      }
+    },
+    "abort": {
+      "use_discovery": "Installe et démarre l'application Garmin MCP : le relais apparaîtra dans les appareils découverts.",
+      "already_configured": "Le relais est déjà configuré.",
+      "single_instance_allowed": "Le relais est déjà configuré."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Relais Garmin MCP",
+        "description": "Adresse à ajouter dans Claude :\n\n`{url}`\n\nGarde-la comme un mot de passe."
+      }
+    }
+  }
+}

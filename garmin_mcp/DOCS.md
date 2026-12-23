@@ -9,17 +9,20 @@ Add-on Home Assistant qui expose tes données Garmin Connect à Claude, en lectu
 3. Dans **Configuration**, saisis ton e-mail et ton mot de passe Garmin, puis démarre l'add-on.
 4. Ouvre l'interface web de l'add-on. Si Garmin demande un code, saisis-le sur cette page.
 
-## Connexion à Claude
+## Connexion à Claude avec Nabu Casa
 
-La page de l'add-on affiche un chemin secret `/…/mcp`. Claude se connecte depuis Internet :
-il faut une adresse HTTPS publique qui mène au port 8765 de Home Assistant, par exemple un
-tunnel Cloudflare. Ajoute ensuite `https://ton-adresse/…/mcp` comme connecteur personnalisé.
+1. Dans le Marketplace (ex-HACS), ajoute `https://github.com/ijdan/garmin-mcp-ha` comme dépôt
+   personnalisé de type intégration, installe **Garmin MCP Relay**, puis redémarre Home Assistant.
+2. Dans **Appareils et services**, ajoute **Garmin MCP Relay**, qui apparaît dans les éléments découverts.
+3. Copie l'adresse affichée et ajoute-la dans Claude comme connecteur personnalisé.
 
-N'ouvre pas le port 8765 directement sur ta box : le trafic ne serait pas chiffré.
+Sans Nabu Casa, il faut une adresse HTTPS publique qui mène au port 8765, par exemple un tunnel
+Cloudflare, suivie du chemin affiché sur la page de l'application. N'ouvre pas ce port directement
+sur ta box : le trafic ne serait pas chiffré.
 
 ## Sécurité
 
-- Le chemin secret est la seule protection du serveur MCP. Ne le partage pas.
+- L'adresse du relais et le chemin secret sont les seules protections du serveur MCP. Ne les partage pas.
 - Pour le changer, désinstalle l'add-on avec ses données, puis réinstalle-le.
 - Le mot de passe et la session Garmin restent dans les données de l'add-on. Ils sont donc
   aussi dans les sauvegardes Home Assistant : chiffre-les.

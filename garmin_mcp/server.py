@@ -6,8 +6,10 @@ import json
 import logging
 import os
 import secrets
+import socket
 import threading
 import time
+import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -470,11 +472,29 @@ def ingress_app(path: str) -> Starlette:
     ])
 
 
+def announce(path: str) -> None:
+    """Annonce l'adresse interne à Home Assistant, pour l'intégration Garmin MCP Relay."""
+    token = os.getenv("SUPERVISOR_TOKEN")
+    if not token:
+        return
+    body = {"service": "garmin_mcp_relay",
+            "config": {"host": socket.gethostname(), "port": MCP_PORT, "path": path}}
+    request = urllib.request.Request(
+        os.getenv("SUPERVISOR_URL", "http://supervisor") + "/discovery", json.dumps(body).encode(),
+        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=15):
+            log.info("Application annoncée à Home Assistant")
+    except Exception as e:
+        log.warning("Annonce à Home Assistant impossible : %s", e)
+
+
 def main() -> None:
     global session
     session = Session()
     path = secret_path()
     session.start()
+    threading.Thread(target=announce, args=(path,), daemon=True).start()
     ui = uvicorn.Server(uvicorn.Config(
         ingress_app(path), host="0.0.0.0", port=INGRESS_PORT,
         access_log=False, proxy_headers=False, log_level="warning"))

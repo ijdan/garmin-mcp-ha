@@ -1,5 +1,5 @@
 name: Garmin MCP
-version: "1.0.0"
+version: "1.1.0"
 slug: garmin_mcp
 description: Serveur MCP en lecture seule pour tes données Garmin Connect
 arch:
@@ -14,6 +14,8 @@ ingress_port: 8099
 panel_title: Garmin MCP
 panel_icon: mdi:watch-variant
 watchdog: tcp://[HOST]:[PORT:8765]
+discovery:
+  - garmin_mcp_relay
 options:
   email: null
   password: null

@@ -1,0 +1,14 @@
+{
+  "domain": "garmin_mcp_relay",
+  "name": "Garmin MCP Relay",
+  "after_dependencies": ["cloud", "hassio"],
+  "codeowners": ["@ijdan"],
+  "config_flow": true,
+  "dependencies": ["webhook"],
+  "documentation": "https://github.com/ijdan/garmin-mcp-ha",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/ijdan/garmin-mcp-ha/issues",
+  "requirements": [],
+  "version": "1.1.0"
+}

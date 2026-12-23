@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "confirm": {
+        "title": "Garmin MCP relay",
+        "description": "Address to add in Claude as a custom connector:\n\n`{url}`\n\nIt gives access to your health data. Keep it like a password. It works as soon as you submit."
+      }
+    },
+    "abort": {
+      "use_discovery": "Install and start the Garmin MCP app: the relay will appear under discovered devices.",
+      "already_configured": "The relay is already configured.",
+      "single_instance_allowed": "The relay is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Garmin MCP relay",
+        "description": "Address to add in Claude:\n\n`{url}`\n\nKeep it like a password."
+      }
+    }
+  }
+}
