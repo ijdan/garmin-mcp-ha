@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 1.4.0
+
+- `creer_seance` accepte d'autres sports : renforcement avec exercices et séries, ski, vélo, randonnée, natation, yoga. Sans objectif actif requis.
+- Nouveaux outils `enregistrer_activite` et `supprimer_activite`, pour une activité faite sans la montre.
+
 ## 1.3.0
 
 - Les jours et le nombre de séances par semaine deviennent des préférences : Claude peut créer une séance un autre jour ou en ajouter une, en signalant l'écart.
