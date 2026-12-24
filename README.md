@@ -37,6 +37,12 @@ Les autres sports ne demandent pas d'objectif : renforcement, ski, vélo, randon
 planifier, ou ajouter à ton historique une activité déjà faite sans la montre. Le ski et la randonnée sont planifiés
 sous le type « Autre », car Garmin n'a pas de séance pour eux.
 
+## Requêtes envoyées à Garmin
+
+L'écran **Garmin** affiche le nombre de requêtes par jour, sur 14 jours : celles de Claude, de l'écran et de la
+connexion. Le compte commence à l'installation de la version 1.5.0. Une même demande répétée dans les 5 minutes
+est servie par le cache, sans nouvelle requête. La connexion par e-mail et mot de passe n'est pas comptée.
+
 ## Sécurité
 
 - Le chemin secret est la seule protection du serveur MCP. Ne le partage pas.

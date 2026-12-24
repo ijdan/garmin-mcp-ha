@@ -31,6 +31,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 import plan
+from compteur import Compteur, origine
 from tableau import resumer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -100,6 +101,7 @@ class Session:
 
     def connect(self, fresh: bool = False) -> None:
         """Jetons enregistrés d'abord, identifiants ensuite. Une seule tentative : pas de boucle."""
+        origine.set("connexion")  # propre à ce fil
         with self.lock:
             self._set("connexion", "Connexion à Garmin en cours.")
             account = DATA / "account"
@@ -107,6 +109,7 @@ class Session:
             if same and not fresh and TOKENS.exists():
                 try:
                     self.api = Garmin()
+                    compteur.brancher(self.api.client)
                     self.api.login(str(TOKENS))
                     self._set("ok", "Connecté à Garmin (session enregistrée).")
                     return
@@ -117,6 +120,7 @@ class Session:
                     return
             try:
                 self.api = Garmin(self.email, self.password, return_on_mfa=True)
+                compteur.brancher(self.api.client)
                 status, state = self.api.login()
                 if status == "needs_mfa":
                     self.mfa_state = state
@@ -149,6 +153,7 @@ class Session:
                 raise ToolError(f"{self.message} Ouvre l'écran Garmin dans Home Assistant.")
             hit = self.cache.get(key)
             if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+                compteur.noter("evitees", sauver=False)
                 return hit[1]
             try:
                 result = getattr(self.api, method)(*args, **kw)
@@ -185,6 +190,7 @@ class Session:
 
 
 session: Session
+compteur = Compteur(DATA)
 carnet = plan.Carnet(DATA)
 
 
@@ -270,8 +276,12 @@ def tool(fn: Callable) -> Callable:
 
 @tool
 async def etat_connexion() -> str:
-    """Indique si le serveur est connecté à Garmin."""
-    return f"{session.state} : {session.message}"
+    """État de la connexion à Garmin, et nombre de requêtes envoyées à Garmin par jour (14 derniers jours).
+
+    total = claude + ecran + connexion. evitees : réponses servies par le cache, sans requête. limitees : refus de
+    Garmin pour excès de requêtes. La saisie de l'e-mail et du mot de passe n'est pas comptée.
+    """
+    return json.dumps({"etat": session.state, "message": session.message, "requetes_par_jour": compteur.resume()}, ensure_ascii=False)
 
 
 @tool
@@ -606,7 +616,7 @@ async def donnees() -> dict[str, Any]:
         vo2max=("get_max_metrics_range", j(89), t), statut=("get_training_status", t),
         records=("get_personal_record",), predictions=("get_race_predictions",),
         calendrier=("get_scheduled_workouts_by_period", t, (auj + timedelta(days=13)).isoformat()))
-    return resumer(d, carnet.objectif(), auj)
+    return {**resumer(d, carnet.objectif(), auj), "requetes": compteur.resume()}
 
 
 def ingress_app(path: str) -> Starlette:
@@ -628,6 +638,7 @@ def ingress_app(path: str) -> Starlette:
     async def lire_donnees(request: Request):
         if r := denied(request):
             return r
+        origine.set("ecran")
         try:
             return JSONResponse(await donnees(), headers={"Cache-Control": "no-store"})
         except ToolError as e:

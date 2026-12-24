@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.5.0
+
+- L'écran Garmin affiche le nombre de requêtes envoyées à Garmin par jour, selon leur origine. `etat_connexion` donne ces chiffres à Claude.
+
 ## 1.4.0
 
 - `creer_seance` accepte d'autres sports : renforcement avec exercices et séries, ski, vélo, randonnée, natation, yoga. Sans objectif actif requis.

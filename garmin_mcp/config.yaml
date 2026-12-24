@@ -1,5 +1,5 @@
 name: Garmin MCP
-version: "1.4.0"
+version: "1.5.0"
 slug: garmin_mcp
 description: Objectif de course, séances et données Garmin Connect pour Claude
 arch:
