@@ -444,6 +444,7 @@ async def objectif() -> str:
     """Objectif de course fixé dans l'écran Garmin de Home Assistant, et séances à venir créées par Claude.
 
     jours et jour_longue : 0 = lundi, 6 = dimanche. notes : texte libre de l'utilisateur.
+    jours, jour_longue et seances_semaine sont des préférences : l'utilisateur peut demander un autre jour ou une séance de plus.
     """
     auj, o = date.today(), carnet.objectif()
     return text({
@@ -456,7 +457,7 @@ async def objectif() -> str:
 def _creer(jour: str, nom: str, but: str, etapes: list) -> dict[str, Any]:
     with ecriture:
         quand = date.fromisoformat(day(jour))
-        carnet.verifier(quand, date.today())
+        remarques = carnet.verifier(quand, date.today())
         contenu = plan.construire(nom.strip(), but.strip(), etapes)
         cree = session.write("upload_workout", contenu)
         wid = cree.get("workoutId") if isinstance(cree, dict) else None
@@ -474,7 +475,7 @@ def _creer(jour: str, nom: str, but: str, etapes: list) -> dict[str, Any]:
                  "jour": quand.isoformat(), "nom": contenu["workoutName"], "minutes": round(contenu["estimatedDurationInSecs"] / 60)}
         carnet.ajouter(fiche)
         log.info("Séance créée pour le %s", fiche["jour"])
-        return fiche
+        return {**fiche, "remarques": remarques} if remarques else fiche
 
 
 def _supprimer(seance_id: int) -> str:
@@ -511,7 +512,9 @@ async def creer_seance(
 ) -> str:
     """Crée une séance de course et l'ajoute au calendrier Garmin. Demande l'accord de l'utilisateur avant.
 
-    Refusé sans objectif actif, hors des jours choisis, au-delà de 14 jours ou du nombre de séances prévu.
+    Refusé sans objectif actif, au-delà de 14 jours ou de l'échéance, ou si une séance créée ici existe déjà ce jour-là.
+    Hors des jours préférés ou au-delà du nombre de séances prévu, la séance est créée avec des remarques :
+    ne s'en écarter que si l'utilisateur l'a demandé ou accepté.
     but : une phrase affichée dans la description. En cas d'erreur, relire objectif et
     entrainements_planifies avant tout nouvel essai, pour ne pas créer de doublon.
     """

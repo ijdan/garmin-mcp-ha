@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.3.0
+
+- Les jours et le nombre de séances par semaine deviennent des préférences : Claude peut créer une séance un autre jour ou en ajouter une, en signalant l'écart.
+
 ## 1.2.0
 
 - Écran **Garmin** : objectif de course, récupération, séances à venir, volume, VO2max, VFC et charge.
