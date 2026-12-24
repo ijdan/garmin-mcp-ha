@@ -25,13 +25,16 @@ sur ta box : le trafic ne serait pas chiffré.
 
 Active **Afficher dans la barre latérale** sur la page de l'application : l'écran **Garmin** apparaît dans le menu.
 Tu y fixes une distance, un temps visé, une durée ou une date de course, ton nombre de séances et tes jours
-disponibles. L'écran montre aussi ta récupération, tes séances à venir, ton volume, ta VO2max et ta VFC.
+préférés. L'écran montre aussi ta récupération, tes séances à venir, ton volume, ta VO2max et ta VFC.
 
 Claude peut alors créer des séances de course dans ton calendrier Garmin, dans ces limites :
 
 - objectif actif, ni en pause ni dépassé ;
-- 14 jours à l'avance au plus, aux jours cochés, une séance par jour ;
-- pas plus de séances par semaine que prévu.
+- 14 jours à l'avance au plus, sans dépasser l'échéance ;
+- une séance créée par Claude par jour.
+
+Les jours cochés et le nombre de séances sont des préférences. Tu peux demander à Claude un autre jour ou une
+séance de plus : il la crée et signale l'écart.
 
 ## Sécurité
 

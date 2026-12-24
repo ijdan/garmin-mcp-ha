@@ -88,10 +88,10 @@ def valider_objectif(f: dict[str, Any], jours: list[str], auj: date) -> dict[str
         raise Refus("Nombre de séances ou jours invalides.") from None
     if not 2 <= n <= 6:
         raise Refus("Choisis entre 2 et 6 séances par semaine.")
-    if any(j not in range(7) for j in dispo) or len(dispo) < n:
-        raise Refus(f"Coche au moins {n} jours disponibles pour {n} séances.")
+    if not dispo or any(j not in range(7) for j in dispo):
+        raise Refus("Coche au moins un jour préféré.")
     if longue is not None and longue not in dispo:
-        raise Refus("Le jour de la sortie longue doit faire partie des jours disponibles.")
+        raise Refus("Le jour de la sortie longue doit faire partie des jours préférés.")
     return {"distance": f["distance"], "nom": nom, "metres": metres, "temps_s": temps, "temps": en_texte(temps),
             "allure": en_texte(temps / metres * 1000), "echeance": fin.isoformat(), "date_de_course": bool(f.get("date")),
             "seances_semaine": n, "jours": dispo, "jour_longue": longue,
@@ -228,8 +228,11 @@ class Carnet:
         with _verrou:
             ecrire(self.f_seances, [x for x in self.seances() if x["seance_id"] != seance_id])
 
-    def verifier(self, jour: date, auj: date) -> None:
-        """Refuse toute création sans objectif actif ou hors des limites choisies."""
+    def verifier(self, jour: date, auj: date) -> list[str]:
+        """Refuse toute création sans objectif actif ou hors période.
+
+        Les jours et le nombre de séances sont des préférences : s'en écarter donne une remarque, pas un refus.
+        """
         o = self.objectif()
         etat = etat_objectif(o, auj)
         if etat != "actif":
@@ -239,11 +242,13 @@ class Carnet:
             raise Refus(f"Séances possibles d'aujourd'hui à {HORIZON} jours au plus.")
         if jour.isoformat() > o["echeance"]:
             raise Refus("Cette date dépasse l'échéance de l'objectif.")
-        if jour.weekday() not in o["jours"]:
-            raise Refus(f"Le {JOURS[jour.weekday()]} n'est pas un jour disponible dans l'objectif.")
         lundi = jour - timedelta(days=jour.weekday())
         semaine = [s for s in self.seances() if lundi.isoformat() <= s["jour"] <= (lundi + timedelta(days=6)).isoformat()]
         if any(s["jour"] == jour.isoformat() for s in semaine):
             raise Refus("Une séance créée par Claude existe déjà ce jour-là. Supprime-la avant de la remplacer.")
+        remarques = []
+        if jour.weekday() not in o["jours"]:
+            remarques.append(f"Le {JOURS[jour.weekday()]} ne fait pas partie des jours préférés.")
         if len(semaine) >= o["seances_semaine"]:
-            raise Refus(f"L'objectif prévoit {o['seances_semaine']} séances par semaine, et elles existent déjà.")
+            remarques.append(f"{len(semaine) + 1} séances créées cette semaine-là, pour {o['seances_semaine']} prévues dans l'objectif.")
+        return remarques
