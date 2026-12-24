@@ -28,10 +28,14 @@ Claude peut alors créer des séances de course dans ton calendrier Garmin, dans
 
 - objectif actif, ni en pause ni dépassé ;
 - 14 jours à l'avance au plus, sans dépasser l'échéance ;
-- une séance créée par Claude par jour.
+- une séance de course créée par Claude par jour.
 
 Les jours cochés et le nombre de séances sont des préférences. Tu peux demander à Claude un autre jour ou une
 séance de plus : il la crée et signale l'écart.
+
+Les autres sports ne demandent pas d'objectif : renforcement, ski, vélo, randonnée, natation, yoga. Claude peut les
+planifier, ou ajouter à ton historique une activité déjà faite sans la montre. Le ski et la randonnée sont planifiés
+sous le type « Autre », car Garmin n'a pas de séance pour eux.
 
 ## Sécurité
 
@@ -39,8 +43,8 @@ séance de plus : il la crée et signale l'écart.
 - Pour le changer, désinstalle l'add-on avec ses données, puis réinstalle-le.
 - Le mot de passe et la session Garmin restent dans les données de l'add-on. Ils sont donc
   aussi dans les sauvegardes Home Assistant : chiffre-les.
-- Deux outils seulement écrivent dans ton compte Garmin : `creer_seance` et `supprimer_seance`. Ils sont
-  refusés sans objectif actif. La suppression ne concerne que les séances créées par ce serveur.
+- Quatre outils seulement écrivent dans ton compte Garmin : `creer_seance`, `supprimer_seance`,
+  `enregistrer_activite` et `supprimer_activite`. Les suppressions ne concernent que ce que ce serveur a créé.
 
 ## Limites
 

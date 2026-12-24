@@ -251,8 +251,9 @@ def text(value: Any, limit: int | None = None) -> str:
 mcp = MCPServer(
     "garmin",
     instructions=(
-        "Données Garmin Connect du propriétaire. Seuls creer_seance et supprimer_seance modifient "
-        "le calendrier, avec l'accord de l'utilisateur et un objectif actif. Dates au format AAAA-MM-JJ, "
+        "Données Garmin Connect du propriétaire. creer_seance et supprimer_seance modifient le calendrier (séances "
+        "à venir), enregistrer_activite et supprimer_activite l'historique (activités faites), toujours avec l'accord "
+        "de l'utilisateur. La course demande un objectif actif, pas les autres sports. Dates au format AAAA-MM-JJ, "
         "aujourd'hui par défaut. Distances en mètres, durées en secondes, vitesses en m/s, "
         "poids en grammes, sauf mention contraire. Préférer les outils de période à plusieurs "
         "appels journaliers."
@@ -454,11 +455,11 @@ async def objectif() -> str:
     })
 
 
-def _creer(jour: str, nom: str, but: str, etapes: list) -> dict[str, Any]:
+def _creer(jour: str, nom: str, but: str, etapes: list, sport: str) -> dict[str, Any]:
     with ecriture:
         quand = date.fromisoformat(day(jour))
-        remarques = carnet.verifier(quand, date.today())
-        contenu = plan.construire(nom.strip(), but.strip(), etapes)
+        remarques = carnet.verifier(quand, date.today(), sport, nom.strip())
+        contenu = plan.construire(nom.strip(), but.strip(), etapes, sport)
         cree = session.write("upload_workout", contenu)
         wid = cree.get("workoutId") if isinstance(cree, dict) else None
         if not wid:
@@ -472,7 +473,7 @@ def _creer(jour: str, nom: str, but: str, etapes: list) -> dict[str, Any]:
                 raise ToolError(f"Séance {wid} créée mais non planifiée. Supprime-la dans Garmin Connect, rubrique Entraînements.") from None
             raise ToolError("Garmin a refusé la date. Rien n'a été gardé.") from None
         fiche = {"seance_id": wid, "calendrier_id": prevu.get("workoutScheduleId") if isinstance(prevu, dict) else None,
-                 "jour": quand.isoformat(), "nom": contenu["workoutName"], "minutes": round(contenu["estimatedDurationInSecs"] / 60)}
+                 "jour": quand.isoformat(), "nom": contenu["workoutName"], "minutes": round(contenu["estimatedDurationInSecs"] / 60), "sport": sport}
         carnet.ajouter(fiche)
         log.info("Séance créée pour le %s", fiche["jour"])
         return {**fiche, "remarques": remarques} if remarques else fiche
@@ -495,6 +496,36 @@ def _supprimer(seance_id: int) -> str:
         return f"Séance du {fiche['jour']} supprimée."
 
 
+def _enregistrer(sport: str, debut: str, duree_min: int, nom: str, distance_km: float, fuseau: str) -> dict[str, Any]:
+    with ecriture:
+        d = plan.valider_activite(debut, duree_min, fuseau)
+        cle = plan.type_activite(sport, session.call("get_activity_types"))
+        # write et non call : la liste doit être fraîche pour repérer une activité déjà enregistrée par la montre
+        veille, fin = (d - timedelta(days=1)).date(), (d + timedelta(minutes=duree_min)).date()
+        deja = plan.chevauchement(d, duree_min, session.write("get_activities_by_date", veille.isoformat(), fin.isoformat()))
+        if deja:
+            raise ToolError(f"Garmin contient déjà une activité à ce moment-là : « {deja} ». Rien n'a été ajouté.")
+        titre = (plan.PREFIXE + nom.strip())[:80]
+        cree = session.write("create_manual_activity", d.strftime("%Y-%m-%dT%H:%M:00.000"), fuseau, cle, distance_km, duree_min, titre)
+        aid = cree.get("activityId") if isinstance(cree, dict) else None
+        if not aid:
+            raise ToolError("Garmin n'a pas confirmé l'activité. Vérifie dans Garmin Connect avant de réessayer.")
+        fiche = {"activite_id": aid, "sport": sport, "debut": d.strftime("%Y-%m-%dT%H:%M"), "minutes": duree_min, "nom": titre}
+        carnet.ajouter_activite(fiche)
+        log.info("Activité enregistrée pour le %s", d.date())
+        return fiche
+
+
+def _supprimer_activite(activite_id: int) -> str:
+    with ecriture:
+        fiche = next((a for a in carnet.activites() if a["activite_id"] == activite_id), None)
+        if not fiche:
+            raise ToolError("Cette activité n'a pas été saisie par ce serveur : elle ne peut pas être supprimée d'ici.")
+        session.write("delete_activity", str(activite_id))
+        carnet.retirer_activite(activite_id)
+        return f"Activité « {fiche['nom']} » du {fiche['debut'][:10]} supprimée."
+
+
 async def ecrire(fn: Callable, *args: Any) -> Any:
     try:
         return await anyio.to_thread.run_sync(fn, *args)
@@ -508,17 +539,22 @@ async def creer_seance(
     jour: str,
     nom: Annotated[str, Field(min_length=3, max_length=60)],
     but: Annotated[str, Field(min_length=3, max_length=400)],
-    etapes: Annotated[list[plan.Etape | plan.Repetition], Field(min_length=1, max_length=12)],
+    etapes: Annotated[list[plan.Etape | plan.Repetition | plan.Exercice], Field(min_length=1, max_length=20)],
+    sport: plan.Sport = "course",
 ) -> str:
-    """Crée une séance de course et l'ajoute au calendrier Garmin. Demande l'accord de l'utilisateur avant.
+    """Crée une séance à venir et l'ajoute au calendrier Garmin. Demande l'accord de l'utilisateur avant.
 
-    Refusé sans objectif actif, au-delà de 14 jours ou de l'échéance, ou si une séance créée ici existe déjà ce jour-là.
+    sport : course par défaut. Le ski et la randonnée sont planifiés sous le type « Autre » de Garmin : mettre le
+    sport dans le nom. Garmin ne garde que la date : écrire l'heure dans le nom si elle compte. Renforcement :
+    utiliser des étapes « exercice ». Pour une activité déjà faite, utiliser enregistrer_activite.
+    Hors course : pas d'objectif requis, plusieurs séances par jour possibles avec des noms différents.
+    Course : refusé sans objectif actif, au-delà de 14 jours ou de l'échéance, ou si une séance créée ici existe déjà ce jour-là.
     Hors des jours préférés ou au-delà du nombre de séances prévu, la séance est créée avec des remarques :
     ne s'en écarter que si l'utilisateur l'a demandé ou accepté.
     but : une phrase affichée dans la description. En cas d'erreur, relire objectif et
     entrainements_planifies avant tout nouvel essai, pour ne pas créer de doublon.
     """
-    return text(await ecrire(_creer, jour, nom, but, etapes))
+    return text(await ecrire(_creer, jour, nom, but, etapes, sport))
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True),
@@ -526,6 +562,33 @@ async def creer_seance(
 async def supprimer_seance(seance_id: int) -> str:
     """Supprime une séance à venir créée par creer_seance. Les autres séances ne peuvent pas être touchées."""
     return await ecrire(_supprimer, seance_id)
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True),
+          structured_output=False)
+async def enregistrer_activite(
+    sport: plan.Sport,
+    debut: str,
+    duree_min: Annotated[int, Field(ge=1, le=1440)],
+    nom: Annotated[str, Field(min_length=3, max_length=60)],
+    distance_km: Annotated[float, Field(ge=0, le=500)] = 0,
+    fuseau: str = os.getenv("TZ") or "Europe/Paris",
+) -> str:
+    """Ajoute à l'historique Garmin une activité déjà faite, sans la montre. Demande l'accord de l'utilisateur avant.
+
+    debut : heure locale, 2026-12-24T14:00. Deux créneaux séparés sont deux activités. Refusé si l'activité n'est pas
+    terminée, date de plus de 30 jours, ou en chevauche une autre. Sans fréquence cardiaque, elle compte peu ou pas
+    dans la charge Garmin. Ne jamais inventer de durée ni de distance.
+    Pour corriger une activité saisie ici : supprimer_activite, puis la saisir de nouveau.
+    """
+    return text(await ecrire(_enregistrer, sport, debut, duree_min, nom, distance_km, fuseau))
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True),
+          structured_output=False)
+async def supprimer_activite(activite_id: int) -> str:
+    """Supprime une activité saisie par enregistrer_activite. Celles de la montre ne peuvent pas être touchées."""
+    return await ecrire(_supprimer_activite, activite_id)
 
 
 # ---------- Page Home Assistant (Ingress) ----------
